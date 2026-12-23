@@ -1,0 +1,32 @@
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import { env } from "./config/env";
+import { healthRouter } from "./routes/health.routes";
+import { authRouter } from "./routes/auth.routes";
+import { usersRouter } from "./routes/users.routes";
+import { donationRequestsRouter } from "./routes/donation-requests.routes";
+import { fundingRouter } from "./routes/funding.routes";
+import { dashboardRouter } from "./routes/dashboard.routes";
+import { errorHandler, notFound } from "./middlewares/error.middleware";
+
+export const app = express();
+
+app.use(helmet());
+app.use(
+  cors({
+    origin: env.clientOrigin,
+    credentials: true,
+  }),
+);
+app.use(express.json({ limit: "1mb" }));
+
+app.use("/api", healthRouter);
+app.use("/api/auth", authRouter);
+app.use("/api", usersRouter);
+app.use("/api/donation-requests", donationRequestsRouter);
+app.use("/api/fundings", fundingRouter);
+app.use("/api/dashboard", dashboardRouter);
+
+app.use(notFound);
+app.use(errorHandler);
