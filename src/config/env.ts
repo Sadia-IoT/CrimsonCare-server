@@ -7,4 +7,7 @@ export const env = {
   clientOrigin: process.env.CLIENT_ORIGIN ?? "http://localhost:3000",
   jwtSecret: process.env.JWT_SECRET ?? "",
   jwtExpiresInSeconds: Number(process.env.JWT_EXPIRES_IN_SECONDS ?? 604800),
+  aiApiKey: process.env.AI_API_KEY ?? "",
+  aiApiUrl: process.env.AI_API_URL ?? "https://api.openai.com/v1/chat/completions",
+  aiModel: process.env.AI_MODEL ?? "gpt-4o-mini",
 };

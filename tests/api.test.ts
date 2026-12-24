@@ -118,6 +118,30 @@ test("donor search validates query and returns explicit unavailable status witho
   assert.equal(unavailable.status, 503);
 });
 
+test("chatbot validates questions and reports missing provider configuration", async () => {
+  env.aiApiKey = "";
+
+  const invalid = await request("/api/chatbot", "POST", { question: " " });
+  assert.equal(invalid.status, 400);
+
+  const unavailable = await request("/api/chatbot", "POST", {
+    question: "How can I prepare for a donation?",
+  });
+  assert.equal(unavailable.status, 503);
+  assert.match(String(unavailable.body.message), /not configured/i);
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const requestResult = await request("/api/chatbot", "POST", {
+      question: "What should I expect?",
+    });
+    assert.equal(requestResult.status, 503);
+  }
+  const rateLimited = await request("/api/chatbot", "POST", {
+    question: "What should I do after donating?",
+  });
+  assert.equal(rateLimited.status, 429);
+});
+
 test("donation request routes validate public queries and protect private actions", async () => {
   const invalidPublicList = await request("/api/donation-requests/public?page=0");
   assert.equal(invalidPublicList.status, 400);
