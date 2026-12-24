@@ -10,6 +10,7 @@ import {
   validUrl,
 } from "../utils/validation";
 import { assertOnlyKeys, safeUser } from "../utils/http";
+import { assertBangladeshLocation } from "../services/locations.service";
 
 export async function register(request: Request, response: Response): Promise<void> {
   const body = asRecord(request.body);
@@ -32,6 +33,7 @@ export async function register(request: Request, response: Response): Promise<vo
   const bloodGroup = enumValue(body.bloodGroup, "bloodGroup", BLOOD_GROUPS);
   const district = requiredString(body, "district", { max: 100 });
   const upazila = requiredString(body, "upazila", { max: 100 });
+  assertBangladeshLocation(district, upazila);
 
   const { user, token } = await registerDonor({
     name,

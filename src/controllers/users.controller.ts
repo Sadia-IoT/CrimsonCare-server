@@ -21,6 +21,7 @@ import {
   type UserStatus,
   validUrl,
 } from "../utils/validation";
+import { assertBangladeshLocation } from "../services/locations.service";
 
 export async function getProfile(request: Request, response: Response): Promise<void> {
   assertDatabaseReady();
@@ -46,6 +47,16 @@ export async function updateProfile(request: Request, response: Response): Promi
   if (body.upazila !== undefined) updates.upazila = requiredString(body, "upazila", { max: 100 });
 
   assertDatabaseReady();
+  if (updates.district !== undefined || updates.upazila !== undefined) {
+    const current = await UserModel.findById(request.authUser!.id)
+      .select("district upazila")
+      .lean();
+    if (!current) throw new AppError(404, "User profile was not found.");
+    assertBangladeshLocation(
+      typeof updates.district === "string" ? updates.district : current.district,
+      typeof updates.upazila === "string" ? updates.upazila : current.upazila,
+    );
+  }
   const user = await UserModel.findByIdAndUpdate(request.authUser!.id, updates, {
     new: true,
     runValidators: true,
@@ -131,6 +142,7 @@ export async function searchDonors(request: Request, response: Response): Promis
   const bloodGroup = enumValue(request.query.bloodGroup, "bloodGroup", BLOOD_GROUPS);
   const district = requiredString({ district: request.query.district }, "district", { max: 100 });
   const upazila = requiredString({ upazila: request.query.upazila }, "upazila", { max: 100 });
+  assertBangladeshLocation(district, upazila);
   const { page, limit, skip } = pagination(request.query);
 
   assertDatabaseReady();

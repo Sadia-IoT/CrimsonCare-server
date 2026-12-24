@@ -4,6 +4,7 @@ import {
   createRequest,
   deleteRequest,
   getRequest,
+  getPublicRequest,
   listMyRequests,
   listPublicRequests,
   listRequests,
@@ -20,6 +21,7 @@ import { asyncHandler } from "../utils/async-handler";
 export const donationRequestsRouter = Router();
 
 donationRequestsRouter.get("/public", asyncHandler(listPublicRequests));
+donationRequestsRouter.get("/public/:id", asyncHandler(getPublicRequest));
 donationRequestsRouter.get("/mine", requireAuth, requireRoles("donor", "admin"), asyncHandler(listMyRequests));
 donationRequestsRouter.get("/", requireAuth, requireAdminOrVolunteer, asyncHandler(listRequests));
 donationRequestsRouter.post("/", requireAuth, asyncHandler(createRequest));

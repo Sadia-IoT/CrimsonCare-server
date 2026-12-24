@@ -19,6 +19,7 @@ import {
   type DonationStatus,
   validDate,
 } from "../utils/validation";
+import { assertBangladeshLocation } from "../services/locations.service";
 
 const requestFields = [
   "recipientName",
@@ -33,7 +34,7 @@ const requestFields = [
 ] as const;
 
 function parseRequestFields(body: Record<string, unknown>) {
-  return {
+  const fields = {
     recipientName: requiredString(body, "recipientName", { max: 100 }),
     recipientDistrict: requiredString(body, "recipientDistrict", { max: 100 }),
     recipientUpazila: requiredString(body, "recipientUpazila", { max: 100 }),
@@ -44,6 +45,8 @@ function parseRequestFields(body: Record<string, unknown>) {
     donationTime: requiredString(body, "donationTime", { max: 40 }),
     message: requiredString(body, "message", { max: 2000 }),
   };
+  assertBangladeshLocation(fields.recipientDistrict, fields.recipientUpazila);
+  return fields;
 }
 
 function parseRequestField(key: string, value: unknown): unknown {
@@ -89,6 +92,23 @@ export async function listPublicRequests(request: Request, response: Response): 
     data: requests,
     pagination: paginationMeta(total, page, limit),
   });
+}
+
+export async function getPublicRequest(request: Request, response: Response): Promise<void> {
+  const id = parseObjectId(request.params.id, "request id");
+  assertDatabaseReady();
+  const donationRequest = await DonationRequestModel.findOne({
+    _id: id,
+    status: "pending",
+  })
+    .select(
+      "recipientName recipientDistrict recipientUpazila hospitalName bloodGroup donationDate donationTime status",
+    )
+    .lean();
+  if (!donationRequest) {
+    throw new AppError(404, "Pending donation request was not found.");
+  }
+  response.status(200).json({ success: true, data: donationRequest });
 }
 
 export async function listRequests(request: Request, response: Response): Promise<void> {
@@ -169,6 +189,14 @@ export async function updateRequest(request: Request, response: Response): Promi
   assertDatabaseReady();
   const existing = await DonationRequestModel.findById(id);
   if (!existing) throw new AppError(404, "Donation request was not found.");
+  assertBangladeshLocation(
+    typeof fields.recipientDistrict === "string"
+      ? fields.recipientDistrict
+      : existing.recipientDistrict,
+    typeof fields.recipientUpazila === "string"
+      ? fields.recipientUpazila
+      : existing.recipientUpazila,
+  );
   const isOwner = existing.requesterId.toString() === request.authUser!.id;
   if (!isOwner && request.authUser!.role !== "admin") {
     throw new AppError(403, "You can only edit your own donation requests.");

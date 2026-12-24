@@ -54,6 +54,24 @@ test("health endpoint reports server status", async () => {
   assert.equal(result.body.status, "ok");
 });
 
+test("location endpoints serve the assignment dataset and reject unknown districts", async () => {
+  const districtResponse = await request("/api/locations/districts");
+  assert.equal(districtResponse.status, 200);
+  const districts = districtResponse.body.data as Array<{ id: string; name: string }>;
+  assert.equal(districts.length, 64);
+  const dhaka = districts.find((district) => district.name === "Dhaka");
+  assert.ok(dhaka);
+
+  const upazilaResponse = await request(
+    `/api/locations/districts/${dhaka.id}/upazilas`,
+  );
+  assert.equal(upazilaResponse.status, 200);
+  assert.ok((upazilaResponse.body.data as string[]).includes("Savar"));
+
+  const unknownDistrict = await request("/api/locations/districts/unknown/upazilas");
+  assert.equal(unknownDistrict.status, 400);
+});
+
 test("registration and login validate input before database access", async () => {
   const registration = await request("/api/auth/register", "POST", {});
   assert.equal(registration.status, 400);
@@ -95,7 +113,7 @@ test("donor search validates query and returns explicit unavailable status witho
   assert.equal(invalid.status, 400);
 
   const unavailable = await request(
-    "/api/donors/search?bloodGroup=O%2B&district=Dhaka&upazila=Dhanmondi",
+    "/api/donors/search?bloodGroup=O%2B&district=Dhaka&upazila=Savar",
   );
   assert.equal(unavailable.status, 503);
 });
@@ -106,6 +124,14 @@ test("donation request routes validate public queries and protect private action
 
   const publicList = await request("/api/donation-requests/public");
   assert.equal(publicList.status, 503);
+
+  const invalidPublicDetail = await request("/api/donation-requests/public/not-an-id");
+  assert.equal(invalidPublicDetail.status, 400);
+
+  const unavailablePublicDetail = await request(
+    "/api/donation-requests/public/507f1f77bcf86cd799439011",
+  );
+  assert.equal(unavailablePublicDetail.status, 503);
 
   const cases: Array<[string, string, unknown?]> = [
     ["/api/donation-requests/mine", "GET"],

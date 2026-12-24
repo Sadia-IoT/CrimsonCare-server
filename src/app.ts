@@ -8,6 +8,7 @@ import { usersRouter } from "./routes/users.routes";
 import { donationRequestsRouter } from "./routes/donation-requests.routes";
 import { fundingRouter } from "./routes/funding.routes";
 import { dashboardRouter } from "./routes/dashboard.routes";
+import { locationsRouter } from "./routes/locations.routes";
 import { errorHandler, notFound } from "./middlewares/error.middleware";
 
 export const app = express();
@@ -22,6 +23,7 @@ app.use(
 app.use(express.json({ limit: "1mb" }));
 
 app.use("/api", healthRouter);
+app.use("/api/locations", locationsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api", usersRouter);
 app.use("/api/donation-requests", donationRequestsRouter);
