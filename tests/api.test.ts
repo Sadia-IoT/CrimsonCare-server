@@ -124,13 +124,19 @@ test("chatbot validates questions and reports missing provider configuration", a
   const invalid = await request("/api/chatbot", "POST", { question: " " });
   assert.equal(invalid.status, 400);
 
+  const unexpectedField = await request("/api/chatbot", "POST", {
+    question: "How do I prepare?",
+    role: "admin",
+  });
+  assert.equal(unexpectedField.status, 400);
+
   const unavailable = await request("/api/chatbot", "POST", {
     question: "How can I prepare for a donation?",
   });
   assert.equal(unavailable.status, 503);
   assert.match(String(unavailable.body.message), /not configured/i);
 
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const requestResult = await request("/api/chatbot", "POST", {
       question: "What should I expect?",
     });
