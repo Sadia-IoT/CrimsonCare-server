@@ -234,7 +234,7 @@ without sharing secrets in chat:
   messages, mocked ImageBB/AI providers, mocked SSLCommerz checkout and
   verification (mismatch, replay/idempotency, forged fail callback), and
   dashboard statistics.
-- `tests/better-auth-spike.test.ts` (6 tests): Better Auth MongoDB adapter,
+- `tests/better-auth-spike.test.ts` (8 tests): Better Auth MongoDB adapter,
   JWT/JWKS, scrypt compatibility, and cookie/session behavior in an isolated
   in-memory replica set.
 
