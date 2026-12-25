@@ -25,7 +25,7 @@ donationRequestsRouter.get("/public/:id", asyncHandler(getPublicRequest));
 donationRequestsRouter.get("/mine", requireAuth, requireRoles("donor", "admin"), asyncHandler(listMyRequests));
 donationRequestsRouter.get("/", requireAuth, requireAdminOrVolunteer, asyncHandler(listRequests));
 donationRequestsRouter.post("/", requireAuth, asyncHandler(createRequest));
-donationRequestsRouter.post("/:id/confirm-donation", requireAuth, asyncHandler(confirmDonation));
+donationRequestsRouter.post("/:id/confirm-donation", requireAuth, requireRoles("donor"), asyncHandler(confirmDonation));
 donationRequestsRouter.patch("/:id/status", requireAuth, requireRoles("donor", "admin", "volunteer"), asyncHandler(updateRequestStatus));
 donationRequestsRouter.get("/:id", requireAuth, asyncHandler(getRequest));
 donationRequestsRouter.patch("/:id", requireAuth, asyncHandler(updateRequest));

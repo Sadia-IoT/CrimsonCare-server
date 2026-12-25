@@ -11,8 +11,20 @@ import { dashboardRouter } from "./routes/dashboard.routes";
 import { locationsRouter } from "./routes/locations.routes";
 import { chatbotRouter } from "./routes/chatbot.routes";
 import { errorHandler, notFound } from "./middlewares/error.middleware";
+import { createBetterAuth } from "./auth/better-auth";
 
 export const app = express();
+let betterAuthHandler: ((request: express.Request, response: express.Response) => unknown) | null = null;
+if (env.mongoUri && env.betterAuthSecret) {
+  void createBetterAuth()
+    .then(async (auth) => {
+      const { toNodeHandler } = await import("better-auth/node");
+      betterAuthHandler = toNodeHandler(auth);
+    })
+    .catch(() => {
+      betterAuthHandler = null;
+    });
+}
 
 app.use(helmet());
 app.use(
@@ -26,6 +38,16 @@ app.use(express.json({ limit: "1mb" }));
 app.use("/api", healthRouter);
 app.use("/api/locations", locationsRouter);
 app.use("/api/chatbot", chatbotRouter);
+app.all(`${env.betterAuthBasePath}/{*splat}`, (request, response) => {
+  if (!betterAuthHandler) {
+    response.status(503).json({
+      success: false,
+      message: "Better Auth is not configured.",
+    });
+    return;
+  }
+  void betterAuthHandler(request, response);
+});
 app.use("/api/auth", authRouter);
 app.use("/api", usersRouter);
 app.use("/api/donation-requests", donationRequestsRouter);

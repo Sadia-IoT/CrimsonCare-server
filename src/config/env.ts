@@ -10,4 +10,9 @@ export const env = {
   aiApiKey: process.env.AI_API_KEY ?? "",
   aiApiUrl: process.env.AI_API_URL ?? "https://api.openai.com/v1/chat/completions",
   aiModel: process.env.AI_MODEL ?? "gpt-4o-mini",
+  betterAuthUrl:
+    process.env.BETTER_AUTH_URL ??
+    `http://localhost:${Number(process.env.PORT ?? 5000)}`,
+  betterAuthSecret: process.env.BETTER_AUTH_SECRET ?? "",
+  betterAuthBasePath: process.env.BETTER_AUTH_BASE_PATH ?? "/api/auth/better",
 };

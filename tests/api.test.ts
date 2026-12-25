@@ -202,3 +202,9 @@ test("unknown API routes return a consistent 404 response", async () => {
   assert.equal(result.status, 404);
   assert.equal(result.body.success, false);
 });
+
+test("Better Auth route is isolated and reports unavailable configuration", async () => {
+  const result = await request("/api/auth/better/get-session");
+  assert.equal(result.status, 503);
+  assert.equal(result.body.success, false);
+});

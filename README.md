@@ -28,8 +28,9 @@ are loaded from MongoDB for every authenticated request.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| POST | `/api/auth/register` | Public | Create a donor account |
-| POST | `/api/auth/login` | Public | Verify credentials and issue JWT |
+| POST | `/api/auth/register` | Public | Legacy-compatible donor registration |
+| POST | `/api/auth/login` | Public | Legacy-compatible login and HMAC-SHA256 JWT |
+| Better Auth routes | `/api/auth/better/*` | Public/Session | Better Auth email/password, session, and JWT/JWKS |
 | GET | `/api/auth/me` | Authenticated | Return current identity |
 | GET | `/api/users/me` | Authenticated | Read own profile |
 | PATCH | `/api/users/me` | Authenticated | Update own profile (email is immutable) |

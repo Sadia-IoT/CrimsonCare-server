@@ -3,6 +3,23 @@ import { UserModel } from "../models/user.model";
 import { isDatabaseConnected } from "../config/database";
 import { AppError } from "../utils/app-error";
 import { verifyAccessToken } from "../utils/crypto";
+import { env } from "../config/env";
+
+async function verifyBetterAuthJwt(token: string): Promise<string> {
+  if (!env.betterAuthSecret) throw new AppError(401, "Authentication is required.");
+  const jose = await import("jose");
+  const jwks = jose.createRemoteJWKSet(
+    new URL(`${env.betterAuthUrl}${env.betterAuthBasePath}/jwks`),
+  );
+  const { payload } = await jose.jwtVerify(token, jwks, {
+    issuer: env.betterAuthUrl,
+    audience: env.betterAuthUrl,
+  });
+  if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+    throw new AppError(401, "Authentication token is invalid.");
+  }
+  return payload.sub;
+}
 
 export const requireAuth: RequestHandler = async (request, _response, next) => {
   try {
@@ -10,7 +27,16 @@ export const requireAuth: RequestHandler = async (request, _response, next) => {
     const match = header?.match(/^Bearer\s+(.+)$/i);
     if (!match?.[1]) throw new AppError(401, "Authentication is required.");
 
-    const userId = verifyAccessToken(match[1]);
+    let userId: string;
+    try {
+      userId = verifyAccessToken(match[1]);
+    } catch (legacyError) {
+      try {
+        userId = await verifyBetterAuthJwt(match[1]);
+      } catch {
+        throw legacyError;
+      }
+    }
     if (!isDatabaseConnected()) throw new AppError(503, "Database is unavailable.");
 
     const user = await UserModel.findById(userId).select("name email role status").lean();

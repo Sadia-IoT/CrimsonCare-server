@@ -41,7 +41,7 @@ export async function authenticateUser(email: string, password: string) {
   assertJwtConfiguration();
   assertDatabaseReady();
   const user = await UserModel.findOne({ email }).select("+passwordHash");
-  if (!user || !(await verifyPassword(password, user.passwordHash))) {
+  if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
     throw new AppError(401, "Email or password is incorrect.");
   }
   if (user.status !== "active") throw new AppError(403, "This account is blocked.");
