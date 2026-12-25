@@ -16,19 +16,32 @@ export function getUpazilas(districtId: unknown) {
     .map(({ name }) => name);
 }
 
-export function assertBangladeshLocation(districtName: string, upazilaName: string): void {
+/**
+ * Validates a district/upazila pair against the bundled Bangladesh dataset and
+ * returns the canonical spelling used for storage and exact-match queries.
+ */
+export function resolveBangladeshLocation(
+  districtName: string,
+  upazilaName: string,
+): { district: string; upazila: string } {
   const district = districts.find(
     (item) => item.name.toLocaleLowerCase() === districtName.trim().toLocaleLowerCase(),
   );
-  const upazilaMatches = district
-    ? locationData.upazilas.some(
+  const upazila = district
+    ? locationData.upazilas.find(
         (item) =>
           item.districtId === district.id &&
           item.name.toLocaleLowerCase() === upazilaName.trim().toLocaleLowerCase(),
       )
-    : false;
+    : undefined;
 
-  if (!upazilaMatches) {
+  if (!district || !upazila) {
     throw new AppError(400, "Select a valid Bangladesh district and upazila combination.");
   }
+
+  return { district: district.name, upazila: upazila.name };
+}
+
+export function assertBangladeshLocation(districtName: string, upazilaName: string): void {
+  resolveBangladeshLocation(districtName, upazilaName);
 }

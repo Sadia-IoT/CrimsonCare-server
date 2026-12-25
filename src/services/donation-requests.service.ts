@@ -16,7 +16,7 @@ export async function acceptDonationRequest(
       donorName: donor.name,
       donorEmail: donor.email,
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
   if (updated) return updated;
 

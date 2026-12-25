@@ -19,7 +19,7 @@ import {
   type DonationStatus,
   validDate,
 } from "../utils/validation";
-import { assertBangladeshLocation } from "../services/locations.service";
+import { resolveBangladeshLocation } from "../services/locations.service";
 
 const requestFields = [
   "recipientName",
@@ -55,10 +55,14 @@ export function coordinationDetailsForViewer(
 }
 
 function parseRequestFields(body: Record<string, unknown>) {
-  const fields = {
+  const location = resolveBangladeshLocation(
+    requiredString(body, "recipientDistrict", { max: 100 }),
+    requiredString(body, "recipientUpazila", { max: 100 }),
+  );
+  return {
     recipientName: requiredString(body, "recipientName", { max: 100 }),
-    recipientDistrict: requiredString(body, "recipientDistrict", { max: 100 }),
-    recipientUpazila: requiredString(body, "recipientUpazila", { max: 100 }),
+    recipientDistrict: location.district,
+    recipientUpazila: location.upazila,
     hospitalName: requiredString(body, "hospitalName", { max: 160 }),
     address: requiredString(body, "address", { max: 300 }),
     bloodGroup: enumValue(body.bloodGroup, "bloodGroup", BLOOD_GROUPS),
@@ -66,8 +70,6 @@ function parseRequestFields(body: Record<string, unknown>) {
     donationTime: requiredString(body, "donationTime", { max: 40 }),
     message: requiredString(body, "message", { max: 2000 }),
   };
-  assertBangladeshLocation(fields.recipientDistrict, fields.recipientUpazila);
-  return fields;
 }
 
 function parseRequestField(key: string, value: unknown): unknown {
@@ -113,23 +115,6 @@ export async function listPublicRequests(request: Request, response: Response): 
     data: requests,
     pagination: paginationMeta(total, page, limit),
   });
-}
-
-export async function getPublicRequest(request: Request, response: Response): Promise<void> {
-  const id = parseObjectId(request.params.id, "request id");
-  assertDatabaseReady();
-  const donationRequest = await DonationRequestModel.findOne({
-    _id: id,
-    status: "pending",
-  })
-    .select(
-      "recipientName recipientDistrict recipientUpazila hospitalName bloodGroup donationDate donationTime status",
-    )
-    .lean();
-  if (!donationRequest) {
-    throw new AppError(404, "Pending donation request was not found.");
-  }
-  response.status(200).json({ success: true, data: donationRequest });
 }
 
 export async function listRequests(request: Request, response: Response): Promise<void> {
@@ -227,16 +212,25 @@ export async function updateRequest(request: Request, response: Response): Promi
   assertDatabaseReady();
   const existing = await DonationRequestModel.findById(id);
   if (!existing) throw new AppError(404, "Donation request was not found.");
-  assertBangladeshLocation(
-    typeof fields.recipientDistrict === "string"
-      ? fields.recipientDistrict
-      : existing.recipientDistrict,
-    typeof fields.recipientUpazila === "string"
-      ? fields.recipientUpazila
-      : existing.recipientUpazila,
-  );
+  if (fields.recipientDistrict !== undefined || fields.recipientUpazila !== undefined) {
+    const location = resolveBangladeshLocation(
+      typeof fields.recipientDistrict === "string"
+        ? fields.recipientDistrict
+        : existing.recipientDistrict,
+      typeof fields.recipientUpazila === "string"
+        ? fields.recipientUpazila
+        : existing.recipientUpazila,
+    );
+    fields.recipientDistrict = location.district;
+    fields.recipientUpazila = location.upazila;
+  }
   const isOwner = existing.requesterId.toString() === request.authUser!.id;
-  if (!isOwner && request.authUser!.role !== "admin") {
+  const role = request.authUser!.role;
+  const isAdmin = role === "admin";
+  // Donors and volunteers manage their own requests. Volunteers still cannot
+  // edit requests created by other people (they only update status there).
+  const canEditOwnRequest = isOwner && (role === "donor" || role === "volunteer");
+  if (!isAdmin && !canEditOwnRequest) {
     throw new AppError(403, "You can only edit your own donation requests.");
   }
   if (existing.status !== "pending") {
@@ -254,7 +248,10 @@ export async function deleteRequest(request: Request, response: Response): Promi
   const existing = await DonationRequestModel.findById(id);
   if (!existing) throw new AppError(404, "Donation request was not found.");
   const isOwner = existing.requesterId.toString() === request.authUser!.id;
-  if (!isOwner && request.authUser!.role !== "admin") {
+  const role = request.authUser!.role;
+  const isAdmin = role === "admin";
+  const canDeleteOwnRequest = isOwner && (role === "donor" || role === "volunteer");
+  if (!isAdmin && !canDeleteOwnRequest) {
     throw new AppError(403, "You can only delete your own donation requests.");
   }
   if (existing.status === "inprogress") {
@@ -285,25 +282,23 @@ export async function updateRequestStatus(request: Request, response: Response):
 
   const role = request.authUser!.role;
   const isOwner = existing.requesterId.toString() === request.authUser!.id;
-  const isAssignedDonor = existing.donorId?.toString() === request.authUser!.id;
-  if (role === "donor" && !isOwner && !isAssignedDonor) {
-    throw new AppError(403, "You cannot update this donation request.");
-  }
-
-  const isLifecycleCompletion =
-    existing.status === "inprogress" && (status === "done" || status === "canceled");
-  const isAdmin = role === "admin";
-  if (!isLifecycleCompletion && !isAdmin) {
-    throw new AppError(409, "Only an in-progress request can be marked done or canceled.");
+  if (role === "donor" && !isOwner) {
+    throw new AppError(403, "You can only update the status of your own donation requests.");
   }
   if (existing.status === "done" || existing.status === "canceled") {
     throw new AppError(409, "Completed or canceled requests cannot be changed.");
+  }
+  if (
+    existing.status !== "inprogress" ||
+    (status !== "done" && status !== "canceled")
+  ) {
+    throw new AppError(409, "Only an in-progress request can be marked done or canceled.");
   }
 
   const updated = await DonationRequestModel.findOneAndUpdate(
     { _id: id, status: existing.status },
     { status },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
   if (!updated) throw new AppError(409, "The donation request changed; reload and try again.");
   response.status(200).json({ success: true, data: updated });
