@@ -6,3 +6,36 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: crimsoncare-staging
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: BETTER_AUTH_BASE_PATH
+        value: /api/auth/better
+      - key: IMGBB_API_KEY
+        sync: false
+      - key: IMGBB_API_URL
+        value: https://api.imgbb.com/1/upload
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_API_URL
+        value: https://api.openai.com/v1/chat/completions
+      - key: AI_MODEL
+        value: gpt-4o-mini
+      - key: SSLCOMMERZ_STORE_ID
+        sync: false
+      - key: SSLCOMMERZ_STORE_PASSWORD
+        sync: false
+      - key: SSLCOMMERZ_API_URL
+        value: https://sandbox.sslcommerz.com/gwprocess/v4/api.php
+      - key: SSLCOMMERZ_VALIDATOR_URL
+        value: https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php
