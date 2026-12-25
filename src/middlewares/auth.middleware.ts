@@ -2,19 +2,38 @@ import type { RequestHandler } from "express";
 import { UserModel } from "../models/user.model";
 import { isDatabaseConnected } from "../config/database";
 import { AppError } from "../utils/app-error";
-import { verifyAccessToken } from "../utils/crypto";
 import { env } from "../config/env";
 
-async function verifyBetterAuthJwt(token: string): Promise<string> {
-  if (!env.betterAuthSecret) throw new AppError(401, "Authentication is required.");
+async function loadRemoteJwks(url: string) {
   const jose = await import("jose");
-  const jwks = jose.createRemoteJWKSet(
-    new URL(`${env.betterAuthUrl}${env.betterAuthBasePath}/jwks`),
-  );
-  const { payload } = await jose.jwtVerify(token, jwks, {
-    issuer: env.betterAuthUrl,
-    audience: env.betterAuthUrl,
-  });
+  return jose.createRemoteJWKSet(new URL(url));
+}
+
+let cachedJwks: {
+  url: string;
+  getKey: Awaited<ReturnType<typeof loadRemoteJwks>>;
+} | null = null;
+
+export async function verifyBetterAuthToken(token: string): Promise<string> {
+  const jose = await import("jose");
+  const jwksUrl = `${env.betterAuthUrl}${env.betterAuthBasePath}/jwks`;
+  if (!cachedJwks || cachedJwks.url !== jwksUrl) {
+    cachedJwks = {
+      url: jwksUrl,
+      getKey: await loadRemoteJwks(jwksUrl),
+    };
+  }
+
+  let payload: Awaited<ReturnType<typeof jose.jwtVerify>>["payload"];
+  try {
+    ({ payload } = await jose.jwtVerify(token, cachedJwks.getKey, {
+      issuer: env.betterAuthUrl,
+      audience: env.betterAuthUrl,
+    }));
+  } catch {
+    throw new AppError(401, "Authentication token is invalid.");
+  }
+
   if (typeof payload.sub !== "string" || payload.sub.length === 0) {
     throw new AppError(401, "Authentication token is invalid.");
   }
@@ -27,16 +46,7 @@ export const requireAuth: RequestHandler = async (request, _response, next) => {
     const match = header?.match(/^Bearer\s+(.+)$/i);
     if (!match?.[1]) throw new AppError(401, "Authentication is required.");
 
-    let userId: string;
-    try {
-      userId = verifyAccessToken(match[1]);
-    } catch (legacyError) {
-      try {
-        userId = await verifyBetterAuthJwt(match[1]);
-      } catch {
-        throw legacyError;
-      }
-    }
+    const userId = await verifyBetterAuthToken(match[1]);
     if (!isDatabaseConnected()) throw new AppError(503, "Database is unavailable.");
 
     const user = await UserModel.findById(userId).select("name email role status").lean();

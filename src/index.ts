@@ -10,8 +10,14 @@ async function startServer(): Promise<void> {
   if (production && !process.env.MONGODB_DB_NAME?.trim()) {
     throw new Error("MONGODB_DB_NAME must explicitly select the production database.");
   }
-  if (production && !env.betterAuthSecret) {
-    throw new Error("BETTER_AUTH_SECRET is required in production.");
+  if (production && !process.env.CLIENT_ORIGIN?.trim()) {
+    throw new Error("CLIENT_ORIGIN is required in production.");
+  }
+  if (production && !process.env.BETTER_AUTH_URL?.trim()) {
+    throw new Error("BETTER_AUTH_URL is required in production.");
+  }
+  if (production && env.betterAuthSecret.length < 32) {
+    throw new Error("BETTER_AUTH_SECRET must be at least 32 characters in production.");
   }
 
   await connectDatabase();

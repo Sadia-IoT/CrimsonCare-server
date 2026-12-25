@@ -1,11 +1,13 @@
 import { MongoClient, ObjectId, type Db } from "mongodb";
 import { env } from "../config/env";
 import { hashPassword, verifyPassword } from "../utils/crypto";
-
-const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
+import { resolveBangladeshLocation } from "../services/locations.service";
+import { AppError } from "../utils/app-error";
+import { BLOOD_GROUPS, enumValue, validImageBBUrl } from "../utils/validation";
 
 let mongoClient: MongoClient | null = null;
 let initialized = false;
+let authInstance: Awaited<ReturnType<typeof createBetterAuth>> | null = null;
 
 export function getBetterAuthMongoClient(): MongoClient | null {
   if (!env.mongoUri) return null;
@@ -17,8 +19,22 @@ export function isBetterAuthInitialized(): boolean {
   return initialized;
 }
 
-export function markBetterAuthInitialized(): void {
+export function getBetterAuthInstance(): Awaited<ReturnType<typeof createBetterAuth>> | null {
+  return authInstance;
+}
+
+export function markBetterAuthInitialized(
+  auth: Awaited<ReturnType<typeof createBetterAuth>>,
+): void {
+  authInstance = auth;
   initialized = true;
+}
+
+export async function closeBetterAuthMongoClient(): Promise<void> {
+  if (mongoClient) {
+    await mongoClient.close();
+    mongoClient = null;
+  }
 }
 
 export async function createBetterAuth(options: {
@@ -33,8 +49,9 @@ export async function createBetterAuth(options: {
   jwtExpirationTime?: string;
   jwksRotationInterval?: number;
   jwksGracePeriod?: number;
+  production?: boolean;
 } = {}) {
-  const [{ mongodbAdapter }, { betterAuth }, { jwt }] = await Promise.all([
+  const [{ mongodbAdapter }, { betterAuth, APIError }, { jwt }] = await Promise.all([
     import("@better-auth/mongo-adapter"),
     import("better-auth"),
     import("better-auth/plugins"),
@@ -52,6 +69,15 @@ export async function createBetterAuth(options: {
   const db = options.db ?? client.db(options.databaseName ?? env.mongoDbName);
   const baseURL = options.baseURL ?? env.betterAuthUrl;
   const basePath = options.basePath ?? env.betterAuthBasePath;
+  const production = options.production ?? env.nodeEnv === "production";
+
+  function badRequest(message: string) {
+    return new APIError("BAD_REQUEST", { message });
+  }
+
+  function validationError(error: unknown, fallback: string) {
+    return badRequest(error instanceof AppError ? error.message : fallback);
+  }
 
   return betterAuth({
     appName: "CrimsonCare",
@@ -59,6 +85,15 @@ export async function createBetterAuth(options: {
     basePath,
     secret,
     trustedOrigins: options.trustedOrigins ?? [env.clientOrigin, baseURL],
+    advanced: {
+      useSecureCookies: production,
+      defaultCookieAttributes: {
+        httpOnly: true,
+        sameSite: production ? "none" : "lax",
+        secure: production,
+        path: "/",
+      },
+    },
     database: mongodbAdapter(db, {
       client,
       transaction: options.transaction ?? true,
@@ -66,6 +101,8 @@ export async function createBetterAuth(options: {
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,
+      minPasswordLength: 8,
+      maxPasswordLength: 128,
       password: {
         hash: hashPassword,
         verify: ({ hash, password }) => verifyPassword(password, hash),
@@ -73,6 +110,9 @@ export async function createBetterAuth(options: {
     },
     user: {
       modelName: "users",
+      changeEmail: {
+        enabled: false,
+      },
       additionalFields: {
         role: {
           type: ["admin", "donor", "volunteer"],
@@ -87,7 +127,7 @@ export async function createBetterAuth(options: {
           input: false,
         },
         bloodGroup: {
-          type: [...bloodGroups],
+          type: [...BLOOD_GROUPS],
           required: true,
         },
         district: {
@@ -104,6 +144,83 @@ export async function createBetterAuth(options: {
           input: false,
           unique: true,
           defaultValue: () => new ObjectId().toHexString(),
+        },
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            const name = typeof user.name === "string" ? user.name.trim() : "";
+            if (name.length === 0 || name.length > 100) {
+              throw badRequest("Name must contain between 1 and 100 characters.");
+            }
+
+            const image = typeof user.image === "string" ? user.image.trim() : "";
+            if (!image) {
+              throw badRequest("Avatar image is required.");
+            }
+            let normalizedImage: string;
+            try {
+              normalizedImage = validImageBBUrl(image);
+            } catch (error) {
+              throw validationError(error, "Avatar image URL is invalid.");
+            }
+
+            let bloodGroup: string;
+            try {
+              bloodGroup = enumValue(user.bloodGroup, "bloodGroup", BLOOD_GROUPS);
+            } catch (error) {
+              throw validationError(error, "Blood group is invalid.");
+            }
+
+            let location: { district: string; upazila: string };
+            try {
+              location = resolveBangladeshLocation(
+                typeof user.district === "string" ? user.district : "",
+                typeof user.upazila === "string" ? user.upazila : "",
+              );
+            } catch (error) {
+              throw validationError(
+                error,
+                "Select a valid Bangladesh district and upazila combination.",
+              );
+            }
+
+            return {
+              data: {
+                ...user,
+                name,
+                email:
+                  typeof user.email === "string" ? user.email.trim().toLowerCase() : user.email,
+                image: normalizedImage,
+                // Role and status are always server-controlled on registration.
+                role: "donor",
+                status: "active",
+                bloodGroup,
+                district: location.district,
+                upazila: location.upazila,
+              },
+            };
+          },
+        },
+      },
+      session: {
+        create: {
+          before: async (session, context) => {
+            // Use the internal adapter so the lookup participates in the same
+            // database transaction as the session insert during sign-up.
+            const user = context
+              ? await context.context.internalAdapter.findUserById(session.userId)
+              : null;
+            if (!user) {
+              throw new APIError("UNAUTHORIZED", { message: "The account no longer exists." });
+            }
+            const status = (user as { status?: unknown }).status;
+            if (status !== "active") {
+              throw new APIError("FORBIDDEN", { message: "This account is blocked." });
+            }
+          },
         },
       },
     },
