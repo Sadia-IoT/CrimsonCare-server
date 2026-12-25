@@ -10,6 +10,9 @@ const systemMessage = [
   "State that your information is general and not a substitute for medical advice.",
 ].join(" ");
 
+export const CHATBOT_DISCLAIMER =
+  "This is general blood donation information, not personalized medical advice. Please consult a qualified healthcare professional about your own eligibility.";
+
 interface ProviderResponse {
   choices?: Array<{ message?: { content?: unknown } }>;
 }
@@ -69,6 +72,9 @@ export async function answerDonationQuestion(question: string): Promise<string> 
   }
 
   if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) {
+      throw new AppError(503, "The information assistant is busy right now. Please try again shortly.");
+    }
     throw new AppError(502, "The information assistant could not answer right now.");
   }
 
@@ -86,5 +92,11 @@ export async function answerDonationQuestion(question: string): Promise<string> 
   if (typeof answer !== "string" || answer.trim().length === 0) {
     throw new AppError(502, "The information assistant returned an invalid response.");
   }
-  return answer.trim();
+  const trimmed = answer.trim();
+  if (trimmed.length > 8000) {
+    throw new AppError(502, "The information assistant returned an invalid response.");
+  }
+  return trimmed.includes("not personalized medical advice")
+    ? trimmed
+    : `${trimmed}\n\n${CHATBOT_DISCLAIMER}`;
 }
