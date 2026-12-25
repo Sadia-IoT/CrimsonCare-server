@@ -11,19 +11,16 @@ import { dashboardRouter } from "./routes/dashboard.routes";
 import { locationsRouter } from "./routes/locations.routes";
 import { chatbotRouter } from "./routes/chatbot.routes";
 import { errorHandler, notFound } from "./middlewares/error.middleware";
-import { createBetterAuth } from "./auth/better-auth";
+import { createBetterAuth, markBetterAuthInitialized } from "./auth/better-auth";
 
 export const app = express();
 let betterAuthHandler: ((request: express.Request, response: express.Response) => unknown) | null = null;
-if (env.mongoUri && env.betterAuthSecret) {
-  void createBetterAuth()
-    .then(async (auth) => {
-      const { toNodeHandler } = await import("better-auth/node");
-      betterAuthHandler = toNodeHandler(auth);
-    })
-    .catch(() => {
-      betterAuthHandler = null;
-    });
+
+export async function initializeBetterAuth(): Promise<void> {
+  const auth = await createBetterAuth();
+  const { toNodeHandler } = await import("better-auth/node");
+  betterAuthHandler = toNodeHandler(auth);
+  markBetterAuthInitialized();
 }
 
 app.use(helmet());

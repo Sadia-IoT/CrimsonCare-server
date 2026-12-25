@@ -6,6 +6,7 @@ import { env } from "../src/config/env";
 env.jwtSecret = "test-only-secret-that-is-at-least-thirty-two-characters";
 
 import { app } from "../src/app";
+import { coordinationDetailsForViewer } from "../src/controllers/donation-requests.controller";
 import {
   createAccessToken,
   hashPassword,
@@ -52,6 +53,45 @@ test("health endpoint reports server status", async () => {
   const result = await request("/api/health");
   assert.equal(result.status, 200);
   assert.equal(result.body.status, "ok");
+});
+
+test("readiness endpoint rejects requests until MongoDB and Better Auth are ready", async () => {
+  const result = await request("/api/health/ready");
+  assert.equal(result.status, 503);
+  assert.equal(result.body.status, "unavailable");
+});
+
+test("request coordination contacts are visible only to participants and admins", () => {
+  const details = {
+    requesterName: "Request Owner",
+    requesterEmail: "owner@example.test",
+    donorName: "Assigned Donor",
+    donorEmail: "donor@example.test",
+  };
+  const request = { requesterId: "owner-id", donorId: "donor-id" };
+  const hidden = {
+    requesterName: null,
+    requesterEmail: null,
+    donorName: null,
+    donorEmail: null,
+  };
+
+  assert.deepEqual(
+    coordinationDetailsForViewer(details, request, { id: "other-id", role: "donor" }),
+    hidden,
+  );
+  assert.deepEqual(
+    coordinationDetailsForViewer(details, request, { id: "owner-id", role: "donor" }),
+    details,
+  );
+  assert.deepEqual(
+    coordinationDetailsForViewer(details, request, { id: "donor-id", role: "donor" }),
+    details,
+  );
+  assert.deepEqual(
+    coordinationDetailsForViewer(details, request, { id: "admin-id", role: "admin" }),
+    details,
+  );
 });
 
 test("location endpoints serve the assignment dataset and reject unknown districts", async () => {

@@ -4,12 +4,17 @@ Express, TypeScript, and MongoDB API for the CrimsonCare blood donation applicat
 
 ## Setup
 
-1. Install dependencies with `npm install`.
+1. Install dependencies with `npm ci`.
 2. Copy `.env.example` to `.env`.
-3. Configure `MONGODB_URI`, `JWT_SECRET` (at least 32 characters), and `CLIENT_ORIGIN`.
-4. Start MongoDB, then run `npm run dev`.
+3. Configure `MONGODB_URI`, `MONGODB_DB_NAME`, `JWT_SECRET`,
+   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and `CLIENT_ORIGIN`.
+4. Point `MONGODB_URI` at a disposable development database before starting
+   the application.
+5. Run `npm run dev`.
 
-The API listens on port `5000` by default. Health check: `GET /api/health`.
+The API listens on port `5000` by default. Liveness check:
+`GET /api/health`. Readiness check: `GET /api/health/ready`; it returns `503`
+until both MongoDB and Better Auth have initialized.
 
 ## Commands
 
@@ -19,6 +24,8 @@ The API listens on port `5000` by default. Health check: `GET /api/health`.
 - `npm run lint` - lint server source.
 - `npm run typecheck` - check TypeScript without emitting output.
 - `npm test` - run HTTP endpoint smoke tests.
+- `npm run test:auth-spike` - run isolated Better Auth/MongoDB compatibility
+  tests using a disposable in-memory replica set.
 
 ## API Endpoints
 
@@ -55,11 +62,25 @@ List routes support `page` (default `1`) and `limit` (default `10`, maximum
 `100`). Donation and user lists support their documented `status` and `role`
 filters.
 
+## Deployment
+
+The Render blueprint is in `render.yaml`. Create the service from the `server`
+directory and set its environment variables in Render. In particular,
+`MONGODB_URI` must reference a dedicated staging database,
+`MONGODB_DB_NAME` must explicitly name that database, `BETTER_AUTH_URL` must
+be the public Render service URL, and `CLIENT_ORIGIN` must be the deployed
+Vercel client origin. Set fresh, private values for `BETTER_AUTH_SECRET` and
+`JWT_SECRET`; never put them in the client or source control. The blueprint
+does not contain credentials and has not been deployed.
+
 ## Security and Current Scope
 
 - Passwords are hashed using Node's built-in `scrypt`.
-- Access tokens use HMAC-SHA256 with `JWT_SECRET`; user role and blocked status
-  are rechecked against MongoDB on authenticated requests.
+- Better Auth uses its MongoDB adapter and JWT plugin; Express verifies JWTs
+  against the Better Auth JWKS. The legacy HMAC-SHA256 API token path remains
+  available during the compatibility phase.
+- User role and blocked status are rechecked against MongoDB on authenticated
+  requests.
 - Registration never accepts a role or status from the client.
 - Password hashes are excluded from API responses and standard model queries.
 - CORS allows the configured client origin; secrets belong only in `.env`.

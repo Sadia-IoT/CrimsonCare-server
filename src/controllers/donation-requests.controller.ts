@@ -33,6 +33,27 @@ const requestFields = [
   "message",
 ] as const;
 
+type CoordinationDetails = {
+  requesterName: string | null;
+  requesterEmail: string | null;
+  donorName: string | null;
+  donorEmail: string | null;
+};
+
+export function coordinationDetailsForViewer(
+  details: CoordinationDetails,
+  request: { requesterId: string; donorId: string | null },
+  viewer: { id: string; role: string },
+): CoordinationDetails {
+  const canCoordinate =
+    viewer.role === "admin" ||
+    request.requesterId === viewer.id ||
+    request.donorId === viewer.id;
+  return canCoordinate
+    ? details
+    : { requesterName: null, requesterEmail: null, donorName: null, donorEmail: null };
+}
+
 function parseRequestFields(body: Record<string, unknown>) {
   const fields = {
     recipientName: requiredString(body, "recipientName", { max: 100 }),
@@ -154,7 +175,24 @@ export async function getRequest(request: Request, response: Response): Promise<
   assertDatabaseReady();
   const donationRequest = await DonationRequestModel.findById(id).lean();
   if (!donationRequest) throw new AppError(404, "Donation request was not found.");
-  response.status(200).json({ success: true, data: donationRequest });
+  const { requesterId, donorId, ...requestDetails } = donationRequest;
+  const coordinationDetails = coordinationDetailsForViewer(
+    {
+      requesterName: donationRequest.requesterName,
+      requesterEmail: donationRequest.requesterEmail,
+      donorName: donationRequest.donorName,
+      donorEmail: donationRequest.donorEmail,
+    },
+    {
+      requesterId: requesterId.toString(),
+      donorId: donorId?.toString() ?? null,
+    },
+    request.authUser!,
+  );
+  response.status(200).json({
+    success: true,
+    data: { ...requestDetails, ...coordinationDetails },
+  });
 }
 
 export async function createRequest(request: Request, response: Response): Promise<void> {

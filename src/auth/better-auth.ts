@@ -1,10 +1,11 @@
-import { MongoClient, ObjectId } from "mongodb";
+import { MongoClient, ObjectId, type Db } from "mongodb";
 import { env } from "../config/env";
 import { hashPassword, verifyPassword } from "../utils/crypto";
 
 const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 
 let mongoClient: MongoClient | null = null;
+let initialized = false;
 
 export function getBetterAuthMongoClient(): MongoClient | null {
   if (!env.mongoUri) return null;
@@ -12,32 +13,55 @@ export function getBetterAuthMongoClient(): MongoClient | null {
   return mongoClient;
 }
 
-export async function createBetterAuth() {
+export function isBetterAuthInitialized(): boolean {
+  return initialized;
+}
+
+export function markBetterAuthInitialized(): void {
+  initialized = true;
+}
+
+export async function createBetterAuth(options: {
+  client?: MongoClient;
+  db?: Db;
+  databaseName?: string;
+  baseURL?: string;
+  basePath?: string;
+  secret?: string;
+  trustedOrigins?: string[];
+  transaction?: boolean;
+  jwtExpirationTime?: string;
+  jwksRotationInterval?: number;
+  jwksGracePeriod?: number;
+} = {}) {
   const [{ mongodbAdapter }, { betterAuth }, { jwt }] = await Promise.all([
     import("@better-auth/mongo-adapter"),
     import("better-auth"),
     import("better-auth/plugins"),
   ]);
-  if (!env.mongoUri) {
+  if (!options.client && !env.mongoUri) {
     throw new Error("MONGODB_URI is required for Better Auth.");
   }
-  if (!env.betterAuthSecret) {
+  const secret = options.secret ?? env.betterAuthSecret;
+  if (!secret) {
     throw new Error("BETTER_AUTH_SECRET is required for Better Auth.");
   }
 
-  const client = getBetterAuthMongoClient();
+  const client = options.client ?? getBetterAuthMongoClient();
   if (!client) throw new Error("Could not create the MongoDB auth client.");
-  const db = client.db("crimsoncare");
+  const db = options.db ?? client.db(options.databaseName ?? env.mongoDbName);
+  const baseURL = options.baseURL ?? env.betterAuthUrl;
+  const basePath = options.basePath ?? env.betterAuthBasePath;
 
   return betterAuth({
     appName: "CrimsonCare",
-    baseURL: env.betterAuthUrl,
-    basePath: env.betterAuthBasePath,
-    secret: env.betterAuthSecret,
-    trustedOrigins: [env.clientOrigin, env.betterAuthUrl],
+    baseURL,
+    basePath,
+    secret,
+    trustedOrigins: options.trustedOrigins ?? [env.clientOrigin, baseURL],
     database: mongodbAdapter(db, {
       client,
-      transaction: true,
+      transaction: options.transaction ?? true,
     }),
     emailAndPassword: {
       enabled: true,
@@ -86,9 +110,9 @@ export async function createBetterAuth() {
     plugins: [
       jwt({
         jwt: {
-          issuer: env.betterAuthUrl,
-          audience: env.betterAuthUrl,
-          expirationTime: "15m",
+          issuer: baseURL,
+          audience: baseURL,
+          expirationTime: options.jwtExpirationTime ?? "15m",
           definePayload: ({ user }) => ({
             role: user.role,
             status: user.status,
@@ -98,8 +122,8 @@ export async function createBetterAuth() {
           }),
         },
         jwks: {
-          rotationInterval: 60 * 60,
-          gracePeriod: 60,
+          rotationInterval: options.jwksRotationInterval ?? 60 * 60,
+          gracePeriod: options.jwksGracePeriod ?? 60,
         },
       }),
     ],

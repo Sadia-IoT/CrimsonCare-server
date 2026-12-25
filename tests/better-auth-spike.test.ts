@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, before, test } from "node:test";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { MongoMemoryServer } from "mongodb-memory-server";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient, type Db } from "mongodb";
 import { toNodeHandler } from "better-auth/node";
 import { createAuthClient } from "better-auth/client";
 import { jwtClient } from "better-auth/client/plugins";
-import { createBetterAuthSpike } from "../src/spikes/better-auth/auth";
+import { createBetterAuth } from "../src/auth/better-auth";
 import { hashPassword } from "../src/utils/crypto";
 
 const userPassword = "legacy-password-for-spike";
 
-let memoryServer: MongoMemoryServer;
+let memoryServer: MongoMemoryReplSet;
 let client: MongoClient;
 let db: Db;
 let httpServer: Server;
 let baseURL = "";
-let auth: Awaited<ReturnType<typeof createBetterAuthSpike>>;
+let databaseName = "";
+let auth: Awaited<ReturnType<typeof createBetterAuth>>;
 let authClient: ReturnType<typeof createSpikeClient>;
 let jwks: ReturnType<typeof createRemoteJWKSet>;
 
@@ -29,14 +30,14 @@ function createSpikeClient(url: string) {
 }
 
 before(async () => {
-  memoryServer = await MongoMemoryServer.create({
-    instance: {
-      dbName: `crimsoncare_auth_spike_${process.pid}_${Date.now()}`,
-    },
+  databaseName = `crimsoncare_auth_test_${process.pid}_${Date.now()}`;
+  memoryServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1 },
+    instance: { dbName: databaseName },
   });
   client = new MongoClient(memoryServer.getUri());
   await client.connect();
-  db = client.db();
+  db = client.db(databaseName);
 
   let handler: ReturnType<typeof toNodeHandler> | undefined;
   httpServer = createServer((request, response) => {
@@ -56,16 +57,21 @@ before(async () => {
   }
 
   baseURL = `http://127.0.0.1:${address.port}`;
-  auth = await createBetterAuthSpike({
+  auth = await createBetterAuth({
     db,
     client,
+    databaseName,
     baseURL,
+    basePath: "/api/auth/better",
     secret: "isolated-test-secret-only-not-for-any-environment",
-    rotationInterval: 1,
+    trustedOrigins: [baseURL],
+    transaction: true,
+    jwtExpirationTime: "5s",
+    jwksRotationInterval: 1,
   });
   handler = toNodeHandler(auth);
-  authClient = createSpikeClient(baseURL);
-  jwks = createRemoteJWKSet(new URL(`${baseURL}/api/auth/jwks`), {
+  authClient = createSpikeClient(`${baseURL}/api/auth/better`);
+  jwks = createRemoteJWKSet(new URL(`${baseURL}/api/auth/better/jwks`), {
     cooldownDuration: 0,
     cacheMaxAge: 1000,
   });
@@ -102,7 +108,10 @@ async function postJson(
 function responseCookie(response: Response): string {
   const setCookie = response.headers.get("set-cookie");
   assert.ok(setCookie, "Expected Better Auth to set a session cookie.");
-  return setCookie.split(";")[0]!;
+  return setCookie
+    .split(/,\s*(?=[^;,]+=)/)
+    .map((cookie) => cookie.split(";")[0]!)
+    .join("; ");
 }
 
 async function waitForNextRotation(): Promise<void> {
@@ -110,7 +119,7 @@ async function waitForNextRotation(): Promise<void> {
 }
 
 test("Better Auth creates isolated MongoDB collections and expected schemas", async () => {
-  const response = await postJson("/api/auth/sign-up/email", {
+  const response = await postJson("/api/auth/better/sign-up/email", {
     name: "Spike User",
     email: "spike-user@example.test",
     password: userPassword,
@@ -123,12 +132,7 @@ test("Better Auth creates isolated MongoDB collections and expected schemas", as
     200,
     JSON.stringify({ code: response.data.code, message: response.data.message }),
   );
-  const tokenResponse = await fetch(`${baseURL}/api/auth/token`, {
-    headers: { cookie: responseCookie(response.response) },
-  });
-  assert.equal(tokenResponse.status, 200);
-
-  const user = await db.collection("user").findOne({
+  const user = await db.collection("users").findOne({
     email: "spike-user@example.test",
   });
   assert.ok(user);
@@ -189,16 +193,11 @@ test("Better Auth creates isolated MongoDB collections and expected schemas", as
 
   const collections = await db.listCollections({}, { nameOnly: true }).toArray();
   const collectionNames = new Set(collections.map((collection) => collection.name));
-  for (const name of ["user", "account", "session", "verification", "jwks"]) {
+  for (const name of ["users", "account", "session", "verification"]) {
     assert.ok(collectionNames.has(name), `Expected Better Auth collection ${name}.`);
   }
-  const jwkRecord = await db.collection("jwks").findOne({});
-  assert.ok(jwkRecord);
-  assert.equal(typeof jwkRecord.publicKey, "string");
-  assert.equal(typeof jwkRecord.privateKey, "string");
-  assert.ok(jwkRecord.createdAt instanceof Date);
 
-  const uniqueLegacyRefIndex = (await db.collection("user").indexes()).find(
+  const uniqueLegacyRefIndex = (await db.collection("users").indexes()).find(
     (index) => index.key.legacyRefId === 1,
   );
   assert.equal(uniqueLegacyRefIndex?.unique, true);
@@ -206,7 +205,7 @@ test("Better Auth creates isolated MongoDB collections and expected schemas", as
 });
 
 test("client cannot set server-controlled role or status", async () => {
-  const response = await postJson("/api/auth/sign-up/email", {
+  const response = await postJson("/api/auth/better/sign-up/email", {
     name: "Unprivileged Spike",
     email: "unprivileged@example.test",
     password: userPassword,
@@ -222,7 +221,7 @@ test("client cannot set server-controlled role or status", async () => {
     JSON.stringify({ code: response.data.code, message: response.data.message }),
   );
 
-  const user = await db.collection("user").findOne({
+  const user = await db.collection("users").findOne({
     email: "unprivileged@example.test",
   });
   assert.ok(user);
@@ -233,7 +232,7 @@ test("client cannot set server-controlled role or status", async () => {
 test("a user with an existing-format scrypt credential can sign in without a reset", async () => {
   const email = "legacy-password@example.test";
   const legacyHash = await hashPassword(userPassword);
-  const signUp = await postJson("/api/auth/sign-up/email", {
+  const signUp = await postJson("/api/auth/better/sign-up/email", {
     name: "Legacy Format Spike",
     email,
     password: userPassword,
@@ -247,7 +246,7 @@ test("a user with an existing-format scrypt credential can sign in without a res
     JSON.stringify({ code: signUp.data.code, message: signUp.data.message }),
   );
 
-  const user = await db.collection("user").findOne({ email });
+  const user = await db.collection("users").findOne({ email });
   assert.ok(user);
   const userId = user._id.toHexString();
   const update = await db.collection("account").updateOne(
@@ -256,7 +255,7 @@ test("a user with an existing-format scrypt credential can sign in without a res
   );
   assert.equal(update.matchedCount, 1);
 
-  const signIn = await postJson("/api/auth/sign-in/email", {
+  const signIn = await postJson("/api/auth/better/sign-in/email", {
     email,
     password: userPassword,
   });
@@ -265,7 +264,7 @@ test("a user with an existing-format scrypt credential can sign in without a res
 });
 
 test("JWT claims are verified through JWKS with issuer, audience, and expiry enforced", async () => {
-  const signUp = await postJson("/api/auth/sign-up/email", {
+  const signUp = await postJson("/api/auth/better/sign-up/email", {
     name: "JWT Spike",
     email: "jwt-spike@example.test",
     password: userPassword,
@@ -280,10 +279,17 @@ test("JWT claims are verified through JWKS with issuer, audience, and expiry enf
   );
 
   const cookie = responseCookie(signUp.response);
-  const tokenResult = await fetch(`${baseURL}/api/auth/token`, {
+  const tokenResult = await fetch(`${baseURL}/api/auth/better/token`, {
     headers: { cookie },
   });
   assert.equal(tokenResult.status, 200);
+  const collections = await db.listCollections({}, { nameOnly: true }).toArray();
+  assert.ok(collections.some((collection) => collection.name === "jwks"));
+  const jwkRecord = await db.collection("jwks").findOne({});
+  assert.ok(jwkRecord);
+  assert.equal(typeof jwkRecord.publicKey, "string");
+  assert.equal(typeof jwkRecord.privateKey, "string");
+  assert.ok(jwkRecord.createdAt instanceof Date);
   const { token } = (await tokenResult.json()) as { token: string };
   const verified = await jwtVerify(token, jwks, {
     issuer: baseURL,
@@ -311,7 +317,7 @@ test("JWT claims are verified through JWKS with issuer, audience, and expiry enf
 });
 
 test("JWT key rotation publishes a new key and preserves the prior key during grace", async () => {
-  const signUp = await postJson("/api/auth/sign-up/email", {
+  const signUp = await postJson("/api/auth/better/sign-up/email", {
     name: "Rotation Spike",
     email: "rotation-spike@example.test",
     password: userPassword,
@@ -326,7 +332,7 @@ test("JWT key rotation publishes a new key and preserves the prior key during gr
   );
   const cookie = responseCookie(signUp.response);
 
-  const firstTokenResponse = await fetch(`${baseURL}/api/auth/token`, {
+  const firstTokenResponse = await fetch(`${baseURL}/api/auth/better/token`, {
     headers: { cookie },
   });
   assert.equal(firstTokenResponse.status, 200);
@@ -340,7 +346,7 @@ test("JWT key rotation publishes a new key and preserves the prior key during gr
   });
 
   await waitForNextRotation();
-  const nextTokenResponse = await fetch(`${baseURL}/api/auth/token`, {
+  const nextTokenResponse = await fetch(`${baseURL}/api/auth/better/token`, {
     headers: { cookie },
   });
   assert.equal(nextTokenResponse.status, 200);
@@ -361,7 +367,7 @@ test("JWT key rotation publishes a new key and preserves the prior key during gr
     audience: baseURL,
   });
 
-  const currentJwksResponse = await fetch(`${baseURL}/api/auth/jwks`);
+  const currentJwksResponse = await fetch(`${baseURL}/api/auth/better/jwks`);
   assert.equal(currentJwksResponse.status, 200);
   const currentJwks = (await currentJwksResponse.json()) as {
     keys: Array<{ kid: string }>;

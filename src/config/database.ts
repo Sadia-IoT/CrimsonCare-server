@@ -7,7 +7,7 @@ export async function connectDatabase(): Promise<void> {
     return;
   }
 
-  await mongoose.connect(env.mongoUri);
+  await mongoose.connect(env.mongoUri, { dbName: env.mongoDbName });
   console.log("MongoDB connected");
 }
 
