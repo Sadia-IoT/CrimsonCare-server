@@ -76,6 +76,20 @@ export function validUrl(value: string, key: string): string {
   }
 }
 
+const IMAGEBB_HOSTS = new Set(["i.ibb.co", "ibb.co"]);
+
+/**
+ * Avatars must come from ImageBB uploads, not arbitrary remote URLs.
+ */
+export function validImageBBUrl(value: string): string {
+  const normalized = validUrl(value, "image");
+  const hostname = new URL(normalized).hostname.toLowerCase();
+  if (!IMAGEBB_HOSTS.has(hostname)) {
+    throw new AppError(400, "Avatar images must be uploaded through ImageBB.");
+  }
+  return normalized;
+}
+
 export function validDate(value: unknown, key: string): Date {
   if (typeof value !== "string" && !(value instanceof Date)) {
     throw new AppError(400, `${key} must be a valid date.`);
