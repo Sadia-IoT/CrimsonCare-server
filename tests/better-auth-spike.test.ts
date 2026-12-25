@@ -123,9 +123,10 @@ test("Better Auth creates isolated MongoDB collections and expected schemas", as
     name: "Spike User",
     email: "spike-user@example.test",
     password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
     bloodGroup: "O+",
     district: "Dhaka",
-    upazila: "Dhanmondi",
+    upazila: "Savar",
   });
   assert.equal(
     response.response.status,
@@ -142,7 +143,7 @@ test("Better Auth creates isolated MongoDB collections and expected schemas", as
   assert.equal(user.status, "active");
   assert.equal(user.bloodGroup, "O+");
   assert.equal(user.district, "Dhaka");
-  assert.equal(user.upazila, "Dhanmondi");
+  assert.equal(user.upazila, "Savar");
   assert.match(user.legacyRefId, /^[0-9a-f]{24}$/);
   assert.equal("passwordHash" in user, false);
   for (const field of [
@@ -209,9 +210,10 @@ test("client cannot set server-controlled role or status", async () => {
     name: "Unprivileged Spike",
     email: "unprivileged@example.test",
     password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
     bloodGroup: "A+",
     district: "Dhaka",
-    upazila: "Gulshan",
+    upazila: "Savar",
     role: "admin",
     status: "blocked",
   });
@@ -229,6 +231,69 @@ test("client cannot set server-controlled role or status", async () => {
   assert.equal(user.status, "active");
 });
 
+test("registration requires an ImageBB avatar and valid Bangladesh location", async () => {
+  const withoutAvatar = await postJson("/api/auth/better/sign-up/email", {
+    name: "No Avatar",
+    email: "no-avatar@example.test",
+    password: userPassword,
+    bloodGroup: "A+",
+    district: "Dhaka",
+    upazila: "Savar",
+  });
+  assert.equal(withoutAvatar.response.status, 400);
+  assert.match(String(withoutAvatar.data.message), /avatar/i);
+
+  const arbitraryUrl = await postJson("/api/auth/better/sign-up/email", {
+    name: "Arbitrary Avatar",
+    email: "arbitrary-avatar@example.test",
+    password: userPassword,
+    image: "https://example.com/avatar.png",
+    bloodGroup: "A+",
+    district: "Dhaka",
+    upazila: "Savar",
+  });
+  assert.equal(arbitraryUrl.response.status, 400);
+  assert.match(String(arbitraryUrl.data.message), /ImageBB/i);
+
+  const invalidLocation = await postJson("/api/auth/better/sign-up/email", {
+    name: "Wrong Location",
+    email: "wrong-location@example.test",
+    password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
+    bloodGroup: "A+",
+    district: "Dhaka",
+    upazila: "NotAnUpazila",
+  });
+  assert.equal(invalidLocation.response.status, 400);
+  assert.equal(
+    await db.collection("users").findOne({ email: "wrong-location@example.test" }),
+    null,
+  );
+});
+
+test("blocked accounts cannot sign in or create a new session", async () => {
+  const email = "blocked-user@example.test";
+  const signUp = await postJson("/api/auth/better/sign-up/email", {
+    name: "Blocked User",
+    email,
+    password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
+    bloodGroup: "B+",
+    district: "Dhaka",
+    upazila: "Dhamrai",
+  });
+  assert.equal(signUp.response.status, 200);
+
+  await db.collection("users").updateOne({ email }, { $set: { status: "blocked" } });
+  const signIn = await postJson("/api/auth/better/sign-in/email", {
+    email,
+    password: userPassword,
+  });
+  assert.equal(signIn.response.status, 403);
+  assert.match(String(signIn.data.message), /blocked/i);
+  assert.equal(signIn.response.headers.get("set-cookie"), null);
+});
+
 test("a user with an existing-format scrypt credential can sign in without a reset", async () => {
   const email = "legacy-password@example.test";
   const legacyHash = await hashPassword(userPassword);
@@ -236,9 +301,10 @@ test("a user with an existing-format scrypt credential can sign in without a res
     name: "Legacy Format Spike",
     email,
     password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
     bloodGroup: "B+",
     district: "Chattogram",
-    upazila: "Pahartali",
+    upazila: "Hathazari",
   });
   assert.equal(
     signUp.response.status,
@@ -268,9 +334,10 @@ test("JWT claims are verified through JWKS with issuer, audience, and expiry enf
     name: "JWT Spike",
     email: "jwt-spike@example.test",
     password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
     bloodGroup: "AB-",
     district: "Dhaka",
-    upazila: "Uttara",
+    upazila: "Dohar",
   });
   assert.equal(
     signUp.response.status,
@@ -321,6 +388,7 @@ test("JWT key rotation publishes a new key and preserves the prior key during gr
     name: "Rotation Spike",
     email: "rotation-spike@example.test",
     password: userPassword,
+    image: "https://i.ibb.co/test/avatar.png",
     bloodGroup: "O-",
     district: "Sylhet",
     upazila: "Beanibazar",

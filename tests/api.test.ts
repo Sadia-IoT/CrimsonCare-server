@@ -2,22 +2,26 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
 import { env } from "../src/config/env";
-
-env.jwtSecret = "test-only-secret-that-is-at-least-thirty-two-characters";
-
 import { app } from "../src/app";
 import { coordinationDetailsForViewer } from "../src/controllers/donation-requests.controller";
+import { hashPassword, verifyPassword } from "../src/utils/crypto";
+import { parseAvatarDataUrl } from "../src/services/imagebb.service";
 import {
-  createAccessToken,
-  hashPassword,
-  verifyAccessToken,
-  verifyPassword,
-} from "../src/utils/crypto";
+  formatMinorAmount,
+  parseDecimalAmountToMinor,
+} from "../src/services/sslcommerz.service";
 
 let server: Server;
 let baseUrl = "";
 
 before(async () => {
+  env.mongoUri = "";
+  env.betterAuthSecret = "";
+  env.imgbbApiKey = "";
+  env.sslcommerzStoreId = "";
+  env.sslcommerzStorePassword = "";
+  env.sslcommerzApiUrl = "";
+  env.sslcommerzValidatorUrl = "";
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -112,29 +116,26 @@ test("location endpoints serve the assignment dataset and reject unknown distric
   assert.equal(unknownDistrict.status, 400);
 });
 
-test("registration and login validate input before database access", async () => {
-  const registration = await request("/api/auth/register", "POST", {});
-  assert.equal(registration.status, 400);
-  assert.equal(registration.body.success, false);
-
-  const login = await request("/api/auth/login", "POST", { email: "invalid" });
-  assert.equal(login.status, 400);
-  assert.equal(login.body.success, false);
+test("legacy custom JWT auth routes have been removed", async () => {
+  for (const [path, method, body] of [
+    ["/api/auth/register", "POST", {}],
+    ["/api/auth/login", "POST", { email: "a@b.test", password: "password123" }],
+    ["/api/auth/me", "GET"],
+  ] as Array<[string, string, unknown?]>) {
+    const result = await request(path, method, body);
+    assert.equal(result.status, 404, `${method} ${path}`);
+  }
 });
 
-test("auth token password hashing and password verification work", async () => {
+test("scrypt password hashing and verification work", async () => {
   const storedPassword = await hashPassword("test-password-123");
+  assert.match(storedPassword, /^scrypt\$[0-9a-f]+\$[0-9a-f]+$/);
   assert.equal(await verifyPassword("test-password-123", storedPassword), true);
   assert.equal(await verifyPassword("wrong-password", storedPassword), false);
-
-  const token = createAccessToken("507f1f77bcf86cd799439011");
-  assert.equal(verifyAccessToken(token), "507f1f77bcf86cd799439011");
-  assert.throws(() => verifyAccessToken(`${token.slice(0, -1)}x`), { statusCode: 401 });
 });
 
 test("private user endpoints reject unauthenticated requests", async () => {
   const cases: Array<[string, string, unknown?]> = [
-    ["/api/auth/me", "GET"],
     ["/api/users/me", "GET"],
     ["/api/users/me", "PATCH", { name: "Updated" }],
     ["/api/users", "GET"],
@@ -151,6 +152,11 @@ test("private user endpoints reject unauthenticated requests", async () => {
 test("donor search validates query and returns explicit unavailable status without MongoDB", async () => {
   const invalid = await request("/api/donors/search");
   assert.equal(invalid.status, 400);
+
+  const invalidLocation = await request(
+    "/api/donors/search?bloodGroup=O%2B&district=Dhaka&upazila=NotAnUpazila",
+  );
+  assert.equal(invalidLocation.status, 400);
 
   const unavailable = await request(
     "/api/donors/search?bloodGroup=O%2B&district=Dhaka&upazila=Savar",
@@ -188,6 +194,72 @@ test("chatbot validates questions and reports missing provider configuration", a
   assert.equal(rateLimited.status, 429);
 });
 
+test("contact endpoint validates submissions and reports unavailable database", async () => {
+  const invalidEmail = await request("/api/contact", "POST", {
+    name: "Test Person",
+    email: "not-an-email",
+    subject: "Question",
+    message: "This is a valid length message.",
+  });
+  assert.equal(invalidEmail.status, 400);
+
+  const unexpectedField = await request("/api/contact", "POST", {
+    name: "Test Person",
+    email: "person@example.test",
+    subject: "Question",
+    message: "This is a valid length message.",
+    role: "admin",
+  });
+  assert.equal(unexpectedField.status, 400);
+
+  const unavailable = await request("/api/contact", "POST", {
+    name: "Test Person",
+    email: "person@example.test",
+    subject: "Question",
+    message: "This is a valid length message.",
+  });
+  assert.equal(unavailable.status, 503);
+});
+
+test("avatar upload validates file payloads and reports missing ImageBB configuration", async () => {
+  const invalid = await request("/api/uploads/avatar", "POST", { image: "not-a-data-url" });
+  assert.equal(invalid.status, 400);
+
+  const svg = await request("/api/uploads/avatar", "POST", {
+    image: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+  });
+  assert.equal(svg.status, 400);
+
+  const validTinyPng =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const unavailable = await request("/api/uploads/avatar", "POST", { image: validTinyPng });
+  assert.equal(unavailable.status, 503);
+  assert.match(String(unavailable.body.message), /not configured/i);
+});
+
+test("avatar payload parsing enforces image type and size limits", () => {
+  const parsed = parseAvatarDataUrl(
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  );
+  assert.equal(parsed.mimeType, "image/png");
+  assert.throws(() => parseAvatarDataUrl("data:image/gif;base64,R0lGODlhAQABAAAAACw="), {
+    statusCode: 400,
+  });
+  assert.throws(() => parseAvatarDataUrl("data:text/html;base64,PHNjcmlwdD4="), {
+    statusCode: 400,
+  });
+});
+
+test("minor-unit funding amount helpers avoid floating point drift", () => {
+  assert.equal(formatMinorAmount(100), "1.00");
+  assert.equal(formatMinorAmount(12345), "123.45");
+  assert.equal(parseDecimalAmountToMinor("123.45"), 12345);
+  assert.equal(parseDecimalAmountToMinor("123.4"), 12340);
+  assert.equal(parseDecimalAmountToMinor("123"), 12300);
+  assert.equal(parseDecimalAmountToMinor("123.456"), null);
+  assert.equal(parseDecimalAmountToMinor("abc"), null);
+});
+
 test("donation request routes validate public queries and protect private actions", async () => {
   const invalidPublicList = await request("/api/donation-requests/public?page=0");
   assert.equal(invalidPublicList.status, 400);
@@ -195,13 +267,10 @@ test("donation request routes validate public queries and protect private action
   const publicList = await request("/api/donation-requests/public");
   assert.equal(publicList.status, 503);
 
-  const invalidPublicDetail = await request("/api/donation-requests/public/not-an-id");
-  assert.equal(invalidPublicDetail.status, 400);
-
-  const unavailablePublicDetail = await request(
+  const removedPublicDetail = await request(
     "/api/donation-requests/public/507f1f77bcf86cd799439011",
   );
-  assert.equal(unavailablePublicDetail.status, 503);
+  assert.equal(removedPublicDetail.status, 404);
 
   const cases: Array<[string, string, unknown?]> = [
     ["/api/donation-requests/mine", "GET"],
@@ -228,8 +297,7 @@ test("funding and dashboard endpoints require authentication", async () => {
   assert.equal(fundingList.status, 401);
 
   const createFunding = await request("/api/fundings", "POST", {
-    amount: 100,
-    provider: "stripe",
+    amountMinor: 10000,
   });
   assert.equal(createFunding.status, 401);
 
