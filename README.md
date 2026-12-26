@@ -203,9 +203,12 @@ without sharing secrets in chat:
 
 1. Create a dedicated **staging** MongoDB Atlas cluster/database user and copy
    its connection string. Never point staging at production data.
-2. Create a Render Blueprint/Web Service from `server/render.yaml` (or set
-   Root Directory to `server`, Build Command `npm ci && npm run build`, Start
-   Command `npm start`, Health Check Path `/api/health/ready`, Runtime Node).
+2. Create a Render Blueprint/Web Service from this repository (`render.yaml`
+   at the repository root). Leave Root Directory blank, use Build Command
+   `npm ci --include=dev && npm run build` (build tools live in
+   `devDependencies`, which npm would otherwise omit because
+   `NODE_ENV=production` is set), Start Command `npm start`, Health Check Path
+   `/api/health/ready`, and Runtime Node.
 3. In Render's Environment tab set `NODE_ENV=production`,
    `MONGODB_URI`, `MONGODB_DB_NAME`, `BETTER_AUTH_URL` (the Render HTTPS
    origin), `CLIENT_ORIGIN` (the Vercel HTTPS origin), `BETTER_AUTH_SECRET`
