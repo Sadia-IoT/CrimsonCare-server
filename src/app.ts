@@ -15,6 +15,7 @@ import { errorHandler, notFound } from "./middlewares/error.middleware";
 import { createBetterAuth, markBetterAuthInitialized } from "./auth/better-auth";
 
 export const app = express();
+app.set("trust proxy", 1);
 let betterAuthHandler: ((request: express.Request, response: express.Response) => unknown) | null = null;
 
 export async function initializeBetterAuth(): Promise<void> {

@@ -194,6 +194,29 @@ test("chatbot validates questions and reports missing provider configuration", a
   assert.equal(rateLimited.status, 429);
 });
 
+test("rate limiting identifies clients behind the single Render proxy hop", async () => {
+  env.aiApiKey = "";
+  const sendFrom = (forwardedFor: string) =>
+    fetch(`${baseUrl}/api/chatbot`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": forwardedFor,
+      },
+      body: JSON.stringify({ question: "How can I prepare for a donation?" }),
+    });
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const response = await sendFrom("203.0.113.10");
+    assert.equal(response.status, 503);
+  }
+  const limited = await sendFrom("203.0.113.10");
+  assert.equal(limited.status, 429);
+
+  const otherClient = await sendFrom("203.0.113.11");
+  assert.equal(otherClient.status, 503);
+});
+
 test("contact endpoint validates submissions and reports unavailable database", async () => {
   const invalidEmail = await request("/api/contact", "POST", {
     name: "Test Person",

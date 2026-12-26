@@ -223,10 +223,10 @@ without sharing secrets in chat:
 
 ## Tests
 
-- `tests/api.test.ts` (17 tests): HTTP smoke tests for health/readiness, route
+- `tests/api.test.ts` (18 tests): HTTP smoke tests for health/readiness, route
   protection, validation, removed legacy auth routes, chatbot/provider
-  configuration errors, funding amount helpers, and 404 handling with no
-  database connection.
+  configuration errors, per-client rate limiting behind the single Render proxy
+  hop, funding amount helpers, and 404 handling with no database connection.
 - `tests/integration.test.ts` (8 tests): starts an in-memory MongoDB replica
   set and runs the real Express app + Better Auth. Covers registration/profile
   immutability/avatar/location rules, blocked accounts, role permissions and
